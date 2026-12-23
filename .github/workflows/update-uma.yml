@@ -6,13 +6,21 @@ name: Actualizar valor UMA
 # GitHub avisa por mail. También se puede ejecutar a mano desde la pestaña Actions.
 on:
   schedule:
-    - cron: '1 11 * * *'   # 08:01 hs Argentina (11:01 UTC)
+    # Cada hora de 08:17 a 21:17 (hora argentina), de lunes a viernes: la CSJN
+    # publica a cualquier hora y GitHub suele demorar o saltear corridas.
+    - cron: '17 11-23 * * 1-5'
+    - cron: '17 0 * * 2-6'
+    - cron: '17 14 * * 0,6'   # fines de semana, 11:17
   workflow_dispatch:
     inputs:
       force:
         description: 'Forzar actualización aunque el ID no haya cambiado'
         required: false
         default: 'false'
+
+# Nunca dos a la vez: chocarían al publicar
+concurrency:
+  group: update-uma
 
 jobs:
   update-uma:
@@ -30,11 +38,11 @@ jobs:
           python-version: '3.11'
 
       - name: Instalar dependencias
-        run: pip install requests
+        run: pip install requests pypdf
 
       - name: Ejecutar script de actualización
         run: python3 .github/scripts/update_uma.py
-        timeout-minutes: 5
+        timeout-minutes: 12
 
       - name: Verificar cambios
         id: cambios
@@ -56,6 +64,7 @@ jobs:
           RES=$(python3   -c "import json; d=json.load(open('uma-data.json')); print(d['res'])")
           git add uma-data.json index.html
           git commit -m "UMA: \$${VALOR} — ${RES} [auto]"
+          git pull --rebase -q
           git push
           echo "✓ UMA actualizada y publicada."
 
