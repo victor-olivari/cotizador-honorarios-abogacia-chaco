@@ -1,20 +1,27 @@
 {
-  "valor": 110381,
-  "res": "Res. SGA N° 3006/2026",
-  "vig": "primero de octubre de 2026",
-  "desde": "2026-10-01",
-  "fecha": "2026-11-20",
-  "acordada": "Acordada CSJN N° 37/2026",
+  "valor": 112037,
+  "res": "Res. SGA N° 3576/2026",
+  "vig": "primero de noviembre de 2026",
+  "desde": "2026-11-01",
+  "fecha": "2026-12-23",
+  "acordada": "Acordada CSJN N° 41/2026",
   "ley": "Ley 27.423, art. 19",
-  "docId": 183642,
-  "pdf": "https://www.csjn.gov.ar/documentos/descargar?ID=183642",
+  "docId": 184554,
+  "pdf": "https://www.csjn.gov.ar/documentos/descargar?ID=184554",
   "fuentes": [
+    "cpacf",
     "resoluciones",
     "transparencia",
     "pdf"
   ],
-  "actualizado": "2026-11-23",
+  "actualizado": "2026-12-23",
   "historial": [
+    {
+      "res": "Res. SGA N° 3576/2026",
+      "fecha": "2026-12-23",
+      "valor": 112037,
+      "desde": "2026-11-01"
+    },
     {
       "res": "Res. SGA N° 3006/2026",
       "fecha": "2026-11-20",
