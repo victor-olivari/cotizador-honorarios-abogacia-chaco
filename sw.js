@@ -1,5 +1,5 @@
 /* Service Worker - Honorarios Minimos Ley 4228-C Chaco */
-const CACHE = 'honorarios-chaco-v2026-11-impresion';
+const CACHE = 'honorarios-chaco-v2026-12-uma-al-abrir';
 const STATIC = [
   './',
   './index.html',

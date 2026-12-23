@@ -983,6 +983,7 @@ function fetchUMA(silencioso){
     btn.textContent = 'Consultando…';
   }
   var done = false;
+  var valorAlPedir = document.getElementById('valorUMA').value;
   function fin(o, estado){
     if(done) return; done=true;
     clearTimeout(safeTimer);
@@ -990,6 +991,8 @@ function fetchUMA(silencioso){
     if(o) saveCache(o);
     /* En modo silencioso no degradamos la vista si falla: dejamos el valor ya mostrado */
     if(silencioso && estado === 'error') return;
+    /* Ni pisamos lo que el usuario haya escrito mientras se consultaba */
+    if(silencioso && document.getElementById('valorUMA').value !== valorAlPedir) return;
     mostrarUMA(o||loadCache()||null, estado);
     if(estado === 'error') avisoLocal();
   }
@@ -1578,9 +1581,9 @@ window.onload = function(){
   var cached = loadCache();
   mostrarUMA(cached || null, cached ? 'cache' : 'fallback');
 
-  /* Sin caché fresco: consultamos solos, para que nadie tenga que cliquear
-     el botón para ver el valor vigente. Si falla, queda el último conocido. */
-  if(!cached) setTimeout(function(){ fetchUMA(true); }, 300);
+  /* Consultamos siempre al abrir, aunque haya caché: si salió una resolución
+     nueva se ve en el momento. Si falla, queda el valor ya mostrado. */
+  setTimeout(function(){ fetchUMA(true); }, 300);
 
   /* Listeners UMA y búsqueda */
   document.getElementById('valorUMA').addEventListener('change', function(){

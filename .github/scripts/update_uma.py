@@ -22,7 +22,14 @@ del PDF de la CSJN; si no se puede leer, de la noticia o de la tabla del
 CPACF. Si las fuentes no coinciden en el importe, se avisa y manda el PDF.
 Nunca se retrocede a una resolución anterior a la ya guardada.
 
-Todo se descarga vía r.jina.ai, que renderiza el JavaScript de esos sitios.
+Primero se consulta DIRECTO a la CSJN: los listados de Transparencia/UMA y de
+Resoluciones salen de un servicio de datos público que usa su propia página.
+Además se leen todas las secciones vía r.jina.ai, que renderiza el JavaScript
+de esos sitios. Ese intermediario algunos días rechaza a GitHub (error 401) y
+por eso no puede ser el único camino.
+
+La corrida termina en error (y GitHub avisa por mail) sólo si ningún listado
+oficial de la CSJN respondió; si falla otra fuente queda como advertencia.
 Además del JSON, se actualiza el "último valor conocido" de index.html, que es
 lo que se ve si la consulta en vivo falla.
 
@@ -38,6 +45,7 @@ Formato de uma-data.json (los tres primeros campos son los de siempre):
 
 from __future__ import annotations
 
+import io
 import json
 import re
 import sys
@@ -80,9 +88,15 @@ RE_FECHA = r"(\d{1,2})\s*[°º]?\s+de\s+([a-záéíóú]+)\s+de\s+(20\d\d)"
 RE_UMA = re.compile(r"\bUMA\b|Unidad de Medida Arancelaria", re.IGNORECASE)
 
 
+class JinaRechazado(Exception):
+    """r.jina.ai no acepta a este equipo: reintentar enseguida no sirve."""
+
+
 def fetch_jina(url: str) -> str:
-    """Descarga una URL usando r.jina.ai y devuelve el texto plano."""
-    resp = requests.get(JINA_BASE + url, headers=HEADERS, timeout=TIMEOUT)
+    """Descarga una URL usando r.jina.ai (sin su caché) y devuelve el texto plano."""
+    resp = requests.get(JINA_BASE + url, headers={**HEADERS, "x-no-cache": "true"}, timeout=TIMEOUT)
+    if resp.status_code in (401, 403, 429):
+        raise JinaRechazado(f"r.jina.ai rechazó la consulta ({resp.status_code})")
     resp.raise_for_status()
     return resp.text
 
@@ -190,7 +204,60 @@ def fila_resolucion(fila: str, fuente: str) -> dict | None:
     }
 
 
-# ── Fuentes de la CSJN ─────────────────────────────────────────────────────
+# ── Consulta directa a la CSJN ─────────────────────────────────────────────
+def candidato_directo(pagina: str, datos: str, fuente: str) -> dict | None:
+    """Pide el listado al mismo servicio de datos que usa la página de la CSJN."""
+    s = requests.Session()
+    s.headers.update(HEADERS)
+    html = s.get(pagina, timeout=TIMEOUT).text
+    token = re.search(r'var token = "([^"]+)"', html)
+    header = re.search(r'var header = "([^"]+)"', html)
+    if not (token and header):
+        raise ValueError("la página de la CSJN cambió: no trae el token de consulta")
+    pedido = {
+        "draw": 1,
+        "columns": [{"data": "function", "name": "", "searchable": True, "orderable": False,
+                     "search": {"value": "", "regex": False}}],
+        "order": [],
+        "start": 0,
+        "length": 100,
+        "search": {"value": "", "regex": False},
+        "formBusqueda": {},
+    }
+    resp = s.post(CSJN + datos, data=json.dumps(pedido), timeout=TIMEOUT, headers={
+        "Content-Type": "application/json; charset=utf-8", "Accept": "application/json", header.group(1): token.group(1)})
+    resp.raise_for_status()
+    items = resp.json().get("data") or []
+    if not items:
+        raise ValueError("el listado directo de la CSJN vino vacío")
+    cands = []
+    for it in items:
+        detalle = re.sub(r"<[^>]+>", "", it.get("detalle") or "")
+        f = fecha_iso(it.get("fecha"))
+        if RE_UMA.search(detalle) and str(it.get("nroDoc") or "").isdigit() and it.get("docId") and f:
+            cands.append({
+                "fuente": fuente,
+                "res_num": int(it["nroDoc"]),
+                "anio": int(f[:4]),
+                "docId": int(it["docId"]),
+                "fecha": f,
+                "acordada": acordada_de(detalle),
+            })
+    if not cands:
+        print(f"  {fuente}: ninguna resolución de la UMA entre las últimas {len(items)}.")
+        return None
+    return max(cands, key=orden)
+
+
+def directo_transparencia() -> dict | None:
+    return candidato_directo(CSJN_UMA_PAGE, "/transparencia/uma/data", "transparencia")
+
+
+def directo_resoluciones() -> dict | None:
+    return candidato_directo(CSJN_RESOLUCIONES, "/resoluciones/data", "resoluciones")
+
+
+# ── Fuentes de la CSJN vía r.jina.ai ─────────────────────────────────────────────────────
 def candidato_listado(url: str, fuente: str) -> dict | None:
     """Transparencia/UMA y Decisiones/Resoluciones: la resolución de la UMA más nueva del listado."""
     txt = fetch_jina(url)
@@ -297,12 +364,16 @@ def candidato_cpacf() -> dict | None:
 
 
 FUENTES = (
+    ("CSJN directo, UMA", directo_transparencia),
+    ("CSJN directo, Resoluciones", directo_resoluciones),
     ("Transparencia/UMA", candidato_transparencia),
     ("Resoluciones", candidato_resoluciones),
     ("Novedades", candidato_novedades),
     ("Inicio", candidato_inicio),
     ("CPACF", candidato_cpacf),
 )
+# Con que responda uno de estos alcanza para saber si hay resolución nueva
+OFICIALES = {"CSJN directo, UMA", "CSJN directo, Resoluciones", "Transparencia/UMA", "Resoluciones"}
 
 
 # ── PDF de la resolución ───────────────────────────────────────────────────
@@ -329,6 +400,20 @@ def parse_pdf(pdf_text: str) -> tuple[int, str]:
     return valor, (vm.group(1).strip() if vm else "?")
 
 
+def leer_pdf(doc_id: int) -> tuple[int, str]:
+    """Lee el PDF directo de la CSJN y, si no se puede, vía r.jina.ai."""
+    url = CSJN_DOC_URL + str(doc_id)
+    try:
+        from pypdf import PdfReader
+
+        resp = requests.get(url, headers=HEADERS, timeout=TIMEOUT)
+        resp.raise_for_status()
+        return parse_pdf(" ".join(p.extract_text() or "" for p in PdfReader(io.BytesIO(resp.content)).pages))
+    except Exception as e:
+        print(f"  PDF directo: {e}; se prueba vía r.jina.ai")
+        return parse_pdf(fetch_jina(url))
+
+
 def completar(mejor: dict, todos: list[dict]) -> dict:
     """Junta lo que cada fuente sabe de la resolución elegida y lee el valor
     del PDF; si el PDF no se puede leer, usa el de la noticia o el del CPACF."""
@@ -343,7 +428,7 @@ def completar(mejor: dict, todos: list[dict]) -> dict:
     if r["docId"]:
         for intento in range(3):
             try:
-                valor, vig = parse_pdf(fetch_jina(CSJN_DOC_URL + str(r["docId"])))
+                valor, vig = leer_pdf(r["docId"])
                 r["fuentes"].append("pdf")
                 break
             except Exception as e:
@@ -408,10 +493,12 @@ def sync_index(data: dict) -> None:
 
 
 def consultar(nombre: str, fn) -> dict | None:
-    """r.jina.ai a veces devuelve la página sin renderizar: se reintenta."""
+    """Las páginas a veces llegan sin renderizar: se reintenta, salvo rechazo."""
     for intento in range(3):
         try:
             return fn()
+        except JinaRechazado:
+            raise
         except Exception as e:
             if intento == 2:
                 raise
@@ -435,7 +522,7 @@ def main() -> int:
                       + (f" — ${c['valor']:,}" if c.get("valor") else ""))
                 candidatos.append(c)
         except Exception as e:
-            print(f"  ERROR en {nombre}: {e}", file=sys.stderr)
+            print(f"::warning::{nombre}: {e}")
             errores.append(nombre)
 
     if not candidatos:
@@ -447,8 +534,10 @@ def main() -> int:
     if actual and (orden(mejor) < actual or (orden(mejor) == actual and completo)):
         print(f"Sin cambios: la más nueva publicada es {mejor['res_num']}/{mejor['anio']}.")
         sync_index(current)
-        # Si una fuente falló no lo tapamos: puede estar ahí la resolución nueva
-        return 1 if errores else 0
+        if OFICIALES <= set(errores):
+            print("ERROR: ningún listado oficial de la CSJN respondió.", file=sys.stderr)
+            return 1
+        return 0
 
     print(f"Resolución {mejor['res_num']}/{mejor['anio']} (vía {mejor['fuente']}).")
     try:
